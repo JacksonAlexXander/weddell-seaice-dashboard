@@ -18,6 +18,34 @@ GitHub Pages 构建设置 `VITE_GITHUB_PAGES=1`，使用 `scripts/export_pages.p
 
 在线版打开时及打开后每 5 分钟检查最新发布批次，也可在页面点击「检查新批次」。预报有效期从观测结束时刻计。独立运行 `scripts/publish_pages_forecast.py` 可以使用已授权 GitHub CLI 将更新的 OSI SAF 观测推理结果发布到 `gh-pages`；相同观测时间的批次会跳过。运行依赖为 `requirements.txt` 和 `certifi`，完整参数见 `--help`。
 
+## 多因子逐年回测
+
+在线大屏的「多因子逐年回测」可切换 1998–2025 年的验证年份，查看同期观测和 24 小时漂移回报、矢量 RMSE / MAE、分组贡献，以及同样本上的五种基准或模型配置。这里的 24 小时是逐日预测提前量。每日输入包含前一至两日的状态，实时发布延迟需另行验证。
+
+模型以 NSIDC-0116 的 25 km 南极 EASE-Grid 漂移为验证目标。为匹配 GLORYS 覆盖和缩小输入下载范围，从原网格每隔 10 行、10 列取候选格点，并要求 1993 年该点至少有 5% 的日记录有效。各阶段统一使用漂移观测和全部驱动数据均有效的日格点。矢量 RMSE 按样本计算 `sqrt(mean((u_pred-u_obs)^2 + (v_pred-v_obs)^2))`，对比曲线则显示共同样本的日平均速率。观测缺测的日期和格点不参与评分。
+
+- **历史漂移基线**使用前两日漂移、位置和季节项。
+- **加入风场**使用 NOAA NCEP/NCAR Reanalysis 1 的前一日 10 米日均风，双线性插值至候选格点。[NOAA PSL](https://psl.noaa.gov/data/gridded/data.ncep.reanalysis.html)
+- **加入表层流**使用 GLORYS12V1 离海面约 0.49 米的前一日东西向、南北向流速，取最近格点。[Copernicus Marine GLORYS12V1](https://doi.org/10.48670/moi-00021)
+- **加入逐日冰况**使用 GLORYS12V1 前一日冰浓度、两日浓度变化及其与风、流、漂移的交互项。[Copernicus Marine 产品说明](https://data.marine.copernicus.eu/product/GLOBAL_MULTIYEAR_PHY_001_030/description)
+
+风和流均旋转到 NSIDC 南极网格坐标并转换为 cm/s。[NSIDC 矢量转换说明](https://nsidc.org/data/user-resources/help-center/how-convert-horizontal-and-vertical-components-east-and-north)
+
+1993–1997 年用于启动训练和校准。验证年的特征标准化、系数和正则化强度均用此前年度确定。每年评分完成后，将该年实测和回测误差纳入下一年度校准。预测贡献是各特征组对拟合矢量的均方根幅度占比，交互项计入冰况组。组间相关性会影响比例，其增量表现可从相同样本的逐组回测误差判断。
+
+复现需要 Python 及 `numpy`、`scipy`、`netCDF4`、`numcodecs`。将 `NSIDC_ROOT` 指向包含各年份 NetCDF 的数据目录，在仓库根目录运行以下命令。
+
+```sh
+for part in motion wind current ice; do
+  python3 scripts/prepare_daily_factors.py --nsidc-root "$NSIDC_ROOT" \
+    --work-dir .cache/factor-inputs --part "$part" || exit
+done
+python3 scripts/run_factor_backtest.py --inputs .cache/factor-inputs \
+  --snapshot dashboard/public/snapshots/factor-backtest.json --local-output .cache/factor-predictions
+```
+
+同一目录的 `factor-weights.json` 保存 1993–2025 年重训后的四组模型参数。`src/factor_model.py` 的 `design_matrix` 和 `DriftFit.from_dict(...).predict(...)` 用于同口径推理。逐格点回测记录由复现命令保存到本地。当前在线 24–72 小时预报依赖近期 OSI SAF 观测，多因子结果适用于已匹配重分析输入的历史日期。
+
 ## 下载前请阅读
 
 © 2026 JacksonAlexXander。完整包可公开下载，用于个人学习、非商业教学和非商业科研。引用时请注明作者、项目链接、版本和数据来源。商用、转载、镜像、再分发及对外部署须事先取得作者书面许可。分享请发送官方链接。

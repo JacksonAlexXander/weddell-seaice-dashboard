@@ -12,6 +12,7 @@ import Forecast24hPanel from './components/Forecast24hPanel.vue'
 import PredictionCard from './components/PredictionCard.vue'
 import MetricsComparePanel from './components/MetricsComparePanel.vue'
 import BacktestPanel from './components/BacktestPanel.vue'
+import FactorBacktestDialog from './components/FactorBacktestDialog.vue'
 import StatusPanel from './components/StatusPanel.vue'
 import { api, describeError, pagesMode } from './api/client.js'
 import { useDashboard } from './state/useDashboard.js'
@@ -36,6 +37,7 @@ const {
 } = useDashboard()
 
 const generatedAt = new Date()
+const factorBacktest = ref(null)
 const publicBacktest = shallowRef(null)
 const publicBacktestModel = ref('ridge')
 const publicBacktestLoading = ref(false)
@@ -100,9 +102,12 @@ const retryBacktest = () => actions.loadBacktest()
 
     <div v-if="pagesMode" class="global-alert info">
       <span class="ga-text">公开预报 · 基于 OSI SAF 观测和已训练模型发布。页面显示观测结束时间及预报有效期。</span>
+      <button type="button" class="mini-btn" @click="factorBacktest.open()">多因子逐年回测</button>
       <a class="mini-btn" href="https://github.com/JacksonAlexXander/weddell-seaice-dashboard/releases/latest"
         target="_blank" rel="noopener noreferrer">下载完整版与历史回测</a>
     </div>
+
+    <FactorBacktestDialog v-if="pagesMode" ref="factorBacktest" />
 
     <main class="screen-grid">
       <!-- 左栏：数据总览 / 48 年趋势 / 月度气候态 / 覆盖与缺失 -->
