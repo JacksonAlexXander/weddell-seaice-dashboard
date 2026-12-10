@@ -20,7 +20,7 @@ GitHub Pages 构建设置 `VITE_GITHUB_PAGES=1`，使用 `scripts/export_pages.p
 
 ## 多因子逐年回测
 
-在线大屏的「多因子逐年回测」可切换 1998–2025 年的验证年份，查看同期观测和 24 小时漂移回报、矢量 RMSE / MAE、分组贡献，以及同样本上的五种基准或模型配置。这里的 24 小时是逐日预测提前量。每日输入包含前一至两日的状态，实时发布延迟需另行验证。
+在线大屏的「多因子逐年回测」可切换 1998–2025 年的验证年份，查看区域日平均漂移速率、区域逐格矢量 RMSE / MAE、分组贡献，以及同样本上的五种基准或模型配置。选择日期和格点可从同一起点对比 NSIDC 实测与模型预测的 24 小时漂移轨迹，并查看该格点在当年所有有效日期上的矢量 MAE 和 RMSE。轨迹由当日的日均漂移矢量线性积分。每日输入包含前一至两日的状态，实时发布延迟需另行验证。
 
 模型以 NSIDC-0116 的 25 km 南极 EASE-Grid 漂移为验证目标。为匹配 GLORYS 覆盖和缩小输入下载范围，从原网格每隔 10 行、10 列取候选格点，并要求 1993 年该点至少有 5% 的日记录有效。各阶段统一使用漂移观测和全部驱动数据均有效的日格点。矢量 RMSE 按样本计算 `sqrt(mean((u_pred-u_obs)^2 + (v_pred-v_obs)^2))`，对比曲线则显示共同样本的日平均速率。观测缺测的日期和格点不参与评分。
 
@@ -42,6 +42,9 @@ for part in motion wind current ice; do
 done
 python3 scripts/run_factor_backtest.py --inputs .cache/factor-inputs \
   --snapshot dashboard/public/snapshots/factor-backtest.json --local-output .cache/factor-predictions
+python3 scripts/export_factor_trajectories.py --predictions .cache/factor-predictions \
+  --grid .cache/factor-inputs/grid.npz --snapshot dashboard/public/snapshots/factor-backtest.json \
+  --out-dir dashboard/public/snapshots/factor-trajectories
 ```
 
 同一目录的 `factor-weights.json` 保存 1993–2025 年重训后的四组模型参数。`src/factor_model.py` 的 `design_matrix` 和 `DriftFit.from_dict(...).predict(...)` 用于同口径推理。逐格点回测记录由复现命令保存到本地。当前在线 24–72 小时预报依赖近期 OSI SAF 观测，多因子结果适用于已匹配重分析输入的历史日期。

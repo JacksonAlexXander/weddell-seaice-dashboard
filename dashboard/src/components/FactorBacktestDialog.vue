@@ -2,6 +2,7 @@
 import { computed, ref, shallowRef } from 'vue'
 import { useEChart } from '../composables/useEChart.js'
 import { baseGrid, baseTooltip, C, catAxis, legendStyle, valAxis } from '../charts/theme.js'
+import FactorTrajectoryPanel from './FactorTrajectoryPanel.vue'
 
 const dialog = ref(null)
 const chartEl = ref(null)
@@ -13,10 +14,8 @@ const error = ref('')
 const groupNames = { history: '历史漂移、季节与位置', wind: '风场', current: '表层流', ice: '逐日冰况及交互' }
 
 const record = computed(() => snapshot.value?.years.find((entry) => entry.year === year.value))
-const shares = computed(() => {
-  const entry = record.value
-  return entry?.weights[stage.value === 'rolling' ? entry.rolling_stage : stage.value]
-})
+const scoringStage = computed(() => stage.value === 'rolling' ? record.value?.rolling_stage : stage.value)
+const shares = computed(() => record.value?.weights[scoringStage.value])
 
 async function load() {
   if (snapshot.value || loading.value) return
@@ -92,16 +91,20 @@ useEChart(chartEl, chartOption)
           <option v-for="item in [...snapshot.years].reverse()" :key="item.year" :value="item.year">{{ item.year }}</option>
         </select>
       </label>
-      <label>曲线模型
+      <label>对比模型
         <select v-model="stage" class="ctl-select">
           <option v-for="id in snapshot.stages" :key="id" :value="id">{{ snapshot.labels[id] }}</option>
         </select>
       </label>
       <span>训练截至 {{ record.train_through }} 年 · {{ record.cells }} 个格点 · {{ record.n.toLocaleString() }} 个有效日格点</span>
     </div>
+    <h3 v-if="record">区域日平均漂移速率</h3>
+    <p v-if="record">每天在共同有效格点上分别平均实测和预测的速率大小。</p>
     <div ref="chartEl" class="factor-chart" :class="{ 'factor-chart-loading': !record }"
-      role="img" aria-label="同一批有效格点的实测与预测日平均漂移速度" />
+      role="img" aria-label="区域日平均漂移速率，比较同一批有效格点的 NSIDC 实测和模型预测" />
     <template v-if="record">
+      <FactorTrajectoryPanel :year="year" :stage="scoringStage" :model-label="snapshot.labels[scoringStage]" />
+      <h3 class="factor-regional-heading">区域逐格矢量误差</h3>
       <div class="factor-table-wrap">
         <table class="factor-table">
           <thead>
@@ -144,6 +147,8 @@ useEChart(chartEl, chartOption)
 .factor-header { justify-content: space-between; gap: 6px; }
 .factor-header h2 { margin: 0; color: #e5f4ff; font-size: 19px; }
 .factor-dialog p { margin: 8px 0; font-size: 12px; color: #aabdd1; }
+.factor-dialog h3 { margin: 8px 0 4px; font-size: 14px; }
+.factor-dialog .factor-regional-heading { margin-top: 18px; }
 .factor-controls { padding: 8px 0; font-size: 12px; }
 .factor-controls label { display: flex; align-items: center; gap: 6px; }
 .factor-chart { width: 100%; height: 235px; }
