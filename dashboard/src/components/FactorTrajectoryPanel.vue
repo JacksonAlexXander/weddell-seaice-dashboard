@@ -1,12 +1,16 @@
 <script setup>
 import { computed, ref, shallowRef, watch } from 'vue'
+import { C } from '../charts/theme.js'
 import DriftTrackChart from './DriftTrackChart.vue'
 
 const props = defineProps({
+  dataset: { type: String, required: true },
   year: { type: Number, required: true },
   stage: { type: String, required: true },
   modelLabel: { type: String, required: true },
+  allModels: { type: Object, default: null },
 })
+const emit = defineEmits(['select-stage'])
 
 const KM_PER_CM_S_DAY = 0.864
 const cells = shallowRef([])
@@ -15,12 +19,13 @@ const date = ref('')
 const loading = ref(false)
 const error = ref('')
 const reload = ref(0)
+const overlay = ref(false)
 
 const cellKey = ({ row, col }) => `${row}/${col}`
 const cell = computed(() => cells.value.find((entry) => cellKey(entry) === selectedCell.value))
 const score = computed(() => cell.value?.scores[props.stage])
 
-watch([() => props.year, reload], async ([year], previous, onCleanup) => {
+watch([() => props.dataset, () => props.year, reload], async ([dataset, year], previous, onCleanup) => {
   const controller = new AbortController()
   onCleanup(() => controller.abort())
   const previousDate = date.value
@@ -28,7 +33,7 @@ watch([() => props.year, reload], async ([year], previous, onCleanup) => {
   loading.value = true
   error.value = ''
   try {
-    const response = await fetch(`${import.meta.env.BASE_URL}snapshots/factor-trajectories/${year}.json`, {
+    const response = await fetch(`${import.meta.env.BASE_URL}snapshots/${dataset}-trajectories/${year}.json`, {
       signal: controller.signal,
     })
     if (!response.ok) throw new Error(`HTTP ${response.status}`)
@@ -61,8 +66,19 @@ const trajectory = computed(() => {
     .map((velocity) => velocity * KM_PER_CM_S_DAY)
   const observed = endpoint('observed')
   const predicted = endpoint(props.stage)
+  const models = props.allModels ? Object.entries(props.allModels) : [[props.stage, '模型预测']]
+  const colors = [C.amber, C.purple, C.green, C.red, '#f472b6']
+  const symbols = ['diamond', 'rect', 'triangle', 'circle', 'roundRect']
+  const tracks = models.map(([id, name], index) => ({
+    id, name, endpoint: endpoint(id), color: colors[index], symbol: symbols[index],
+    selected: id === props.stage, visible: overlay.value || id === props.stage,
+  }))
+  tracks.unshift({
+    id: 'observed', name: 'NSIDC 实测', endpoint: observed, color: C.sky,
+    symbol: 'circle', visible: true, selected: true,
+  })
   return {
-    observed, predicted,
+    observed, predicted, tracks,
     separation: Math.hypot(predicted[0] - observed[0], predicted[1] - observed[1]),
   }
 })
@@ -84,19 +100,35 @@ const trajectory = computed(() => {
         <label>对比日期
           <input v-model="date" class="ctl-select" type="date" :min="`${year}-01-01`" :max="`${year}-12-31`">
         </label>
+        <label v-if="allModels"><input v-model="overlay" type="checkbox">叠加全部阶段</label>
       </div>
       <div class="track-details">
         <div v-if="trajectory" class="track-figure">
-          <div class="track-legend"><span>NSIDC 实测</span><span>模型预测</span></div>
-          <DriftTrackChart :observed="trajectory.observed" :predicted="trajectory.predicted" />
+          <div class="track-legend">
+            <template v-for="track in trajectory.tracks" :key="track.id">
+              <span v-if="track.visible" :class="{ observation: track.id === 'observed' }" :style="{ '--track-color': track.color }">{{ track.name }}</span>
+            </template>
+          </div>
+          <DriftTrackChart :tracks="trajectory.tracks" />
         </div>
         <p v-else class="track-empty" role="status">该格点在所选日期没有共同有效的实测与预测。
           <button class="mini-btn" type="button" @click="date = cell.dates.at(-1)">查看最近有效日</button>
         </p>
         <div class="track-summary">
           <h4>{{ year }} 年所选格点矢量误差</h4>
-          <p>{{ modelLabel }} · {{ cell.dates.length }} 个有效日</p>
-          <dl v-if="score" class="track-metrics">
+          <p v-if="allModels">各阶段共用 {{ cell.dates.length }} 个有效日 · 单位 cm/s</p>
+          <p v-else>{{ modelLabel }} · {{ cell.dates.length }} 个有效日</p>
+          <table v-if="allModels" class="track-endpoints track-models">
+            <thead><tr><th scope="col">阶段</th><th scope="col">MAE</th><th scope="col">RMSE</th></tr></thead>
+            <tbody>
+              <tr v-for="(label, id) in allModels" :key="id" :class="{ active: id === stage }">
+                <th scope="row"><button type="button" :aria-pressed="id === stage" @click="emit('select-stage', id)">{{ label }}</button></th>
+                <td>{{ cell.scores[id].mae.toFixed(4) }}</td>
+                <td>{{ cell.scores[id].rmse.toFixed(4) }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <dl v-else-if="score" class="track-metrics">
             <div><dt>MAE</dt><dd>{{ score.mae.toFixed(3) }} <small>cm/s</small></dd></div>
             <div><dt>RMSE</dt><dd>{{ score.rmse.toFixed(3) }} <small>cm/s</small></dd></div>
           </dl>
@@ -106,7 +138,7 @@ const trajectory = computed(() => {
               <thead><tr><th scope="col">轨迹</th><th scope="col">X（km）</th><th scope="col">Y（km）</th></tr></thead>
               <tbody>
                 <tr><th scope="row">NSIDC 实测</th><td v-for="(value, i) in trajectory.observed" :key="i">{{ value.toFixed(2) }}</td></tr>
-                <tr><th scope="row">模型预测</th><td v-for="(value, i) in trajectory.predicted" :key="i">{{ value.toFixed(2) }}</td></tr>
+                <tr><th scope="row">{{ allModels ? modelLabel : '模型预测' }}</th><td v-for="(value, i) in trajectory.predicted" :key="i">{{ value.toFixed(2) }}</td></tr>
               </tbody>
             </table>
             <p>终点间距 {{ trajectory.separation.toFixed(2) }} km</p>
@@ -126,8 +158,8 @@ const trajectory = computed(() => {
 .track-controls input { color-scheme: dark; }
 .track-details { display: grid; grid-template-columns: minmax(0, 320px) minmax(0, 1fr); gap: 16px; align-items: start; }
 .track-legend { display: flex; flex-wrap: wrap; gap: 14px; padding-top: 6px; font-size: 12px; }
-.track-legend span::before { content: ''; display: inline-block; width: 15px; margin-right: 5px; vertical-align: middle; border-top: 2px solid #38bdf8; }
-.track-legend span + span::before { border-top: 2px dashed #f59e0b; }
+.track-legend span::before { content: ''; display: inline-block; width: 15px; margin-right: 5px; vertical-align: middle; border-top: 2px dashed var(--track-color); }
+.track-legend .observation::before { border-top-style: solid; }
 .track-summary { border: 1px solid #254057; border-radius: 6px; padding: 12px; }
 .track-metrics { display: flex; flex-wrap: wrap; gap: 12px 26px; margin: 10px 0 14px; }
 .track-metrics dt { font-size: 11px; color: #aabdd1; }
@@ -136,6 +168,10 @@ const trajectory = computed(() => {
 .track-endpoints { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
 .track-endpoints th, .track-endpoints td { border-bottom: 1px solid #254057; padding: 5px 6px; text-align: right; }
 .track-endpoints th:first-child { text-align: left; }
+.track-models { margin: 6px 0 14px; }
+.track-models tr.active { background: #122f44; }
+.track-models button { border: 0; background: none; padding: 2px 0; color: #9bdff6; cursor: pointer; text-align: left; font: inherit; }
+.track-models button:hover, .track-models button:focus-visible { text-decoration: underline; }
 .track-empty .mini-btn { margin-top: 6px; }
 @media (max-width: 660px) { .track-details { grid-template-columns: minmax(0, 1fr); } }
 </style>

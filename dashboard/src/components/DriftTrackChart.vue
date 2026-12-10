@@ -4,27 +4,24 @@ import { useEChart } from '../composables/useEChart.js'
 import { baseTooltip, C, tipRow, valAxis } from '../charts/theme.js'
 
 const props = defineProps({
-  observed: { type: Array, required: true },
-  predicted: { type: Array, required: true },
+  tracks: { type: Array, required: true },
 })
 
 const element = ref(null)
 const option = computed(() => {
-  const maxDisplacement = Math.max(...[...props.observed, ...props.predicted].map(Math.abs))
+  const maxDisplacement = Math.max(...props.tracks.flatMap((track) => track.endpoint.map(Math.abs)))
   const limit = 2 * Math.max(1, Math.ceil(maxDisplacement * 1.15 / 2))
   const axis = (name, nameGap) => valAxis({
     name, nameGap, nameLocation: 'middle', min: -limit, max: limit, interval: limit / 2,
     axisLine: { show: true, lineStyle: { color: C.axisLine } },
   })
-  const series = [
-    { name: 'NSIDC 实测', endpoint: props.observed, color: C.sky, symbol: 'circle', type: 'solid' },
-    { name: '模型预测', endpoint: props.predicted, color: C.amber, symbol: 'diamond', type: 'dashed' },
-  ].map(({ name, endpoint, color, symbol, type }) => ({
+  const series = props.tracks.filter((track) => track.visible).map(({ name, endpoint, color, symbol, id, selected }) => ({
     name, type: 'line', symbol,
     data: [0, 6, 12, 18, 24].map((hour) => [...endpoint.map((km) => km * hour / 24), hour]),
-    symbolSize: (point) => point[2] === 24 ? 10 : 5,
-    lineStyle: { color, width: 2.5, type },
-    itemStyle: { color },
+    symbolSize: (point) => point[2] === 24 ? (selected ? 10 : 7) : (selected ? 5 : 0),
+    lineStyle: { color, width: selected ? 2.5 : 1.5, type: id === 'observed' ? 'solid' : 'dashed' },
+    itemStyle: { color, opacity: selected ? 1 : 0.78 },
+    z: selected ? 3 : 2,
   }))
   return {
     animation: false,

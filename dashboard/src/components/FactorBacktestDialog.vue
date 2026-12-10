@@ -1,39 +1,56 @@
 <script setup>
-import { computed, ref, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
 import { useEChart } from '../composables/useEChart.js'
 import { baseGrid, baseTooltip, C, catAxis, legendStyle, valAxis } from '../charts/theme.js'
 import FactorTrajectoryPanel from './FactorTrajectoryPanel.vue'
 
 const dialog = ref(null)
 const chartEl = ref(null)
-const snapshot = shallowRef(null)
-const year = ref(null)
-const stage = ref('ice')
+const dataset = ref('factor')
+const snapshots = shallowRef({})
+const selections = reactive({ factor: { year: null, stage: 'ice' }, simvp: { year: null, stage: 'original' } })
 const loading = ref(false)
 const error = ref('')
 const groupNames = { history: '历史漂移、季节与位置', wind: '风场', current: '表层流', ice: '逐日冰况及交互' }
+let request
 
+const simvp = computed(() => dataset.value === 'simvp')
+const snapshot = computed(() => snapshots.value[dataset.value])
+const selection = computed(() => selections[dataset.value])
+const year = computed(() => selection.value.year)
+const stage = computed(() => selection.value.stage)
 const record = computed(() => snapshot.value?.years.find((entry) => entry.year === year.value))
 const scoringStage = computed(() => stage.value === 'rolling' ? record.value?.rolling_stage : stage.value)
-const shares = computed(() => record.value?.weights[scoringStage.value])
+const shares = computed(() => record.value?.weights?.[scoringStage.value])
+const scoreDigits = computed(() => simvp.value ? 4 : 3)
 
 async function load() {
-  if (snapshot.value || loading.value) return
-  loading.value = true
+  request?.abort()
+  const key = dataset.value
   error.value = ''
+  loading.value = !snapshots.value[key]
+  if (!loading.value) return
+  const controller = new AbortController()
+  request = controller
   try {
-    const response = await fetch(import.meta.env.BASE_URL + 'snapshots/factor-backtest.json')
+    const response = await fetch(`${import.meta.env.BASE_URL}snapshots/${key}-backtest.json`, {
+      signal: controller.signal,
+    })
     if (!response.ok) throw new Error(`HTTP ${response.status}`)
     const data = await response.json()
-    if (data.version !== 1 || !data.years.length) throw new Error('回测数据格式不匹配')
-    snapshot.value = data
-    year.value = data.last_scored_year
+    if (controller.signal.aborted) return
+    if (data.version !== 1 || !data.years?.length) throw new Error('回测数据格式不匹配')
+    selections[key].year = data.last_scored_year
+    snapshots.value = { ...snapshots.value, [key]: data }
   } catch (failure) {
-    error.value = failure instanceof Error ? failure.message : '回测数据读取失败'
+    if (!controller.signal.aborted) error.value = failure instanceof Error ? failure.message : '回测数据读取失败'
   } finally {
-    loading.value = false
+    if (!controller.signal.aborted) loading.value = false
   }
 }
+
+watch(dataset, load)
+onBeforeUnmount(() => request?.abort())
 
 function open() {
   dialog.value?.showModal()
@@ -79,43 +96,53 @@ useEChart(chartEl, chartOption)
     <div class="factor-header">
       <div>
         <h2 id="factor-heading">多因子逐年回测</h2>
-        <p>逐日提前 24 小时预测漂移，每年用此前数据训练，再与当年 NSIDC 实测核对。</p>
+        <p>比较 24 小时漂移回测与 NSIDC 实测。</p>
       </div>
       <button type="button" class="mini-btn" @click="dialog.close()">关闭</button>
     </div>
-    <p v-if="loading" role="status">正在加载回测数据…</p>
-    <p v-if="error" role="alert">回测读取失败（{{ error }}）<button type="button" class="mini-btn" @click="load">重试</button></p>
-    <div v-if="record" class="factor-controls">
-      <label>验证年份
-        <select v-model="year" class="ctl-select">
+    <div class="factor-controls">
+      <label>回测实验
+        <select v-model="dataset" class="ctl-select">
+          <option value="factor">岭回归多因子</option>
+          <option value="simvp">SimVP（Antigravity 评审）</option>
+        </select>
+      </label>
+      <label v-if="record">验证年份
+        <select v-model="selection.year" class="ctl-select">
           <option v-for="item in [...snapshot.years].reverse()" :key="item.year" :value="item.year">{{ item.year }}</option>
         </select>
       </label>
-      <label>对比模型
-        <select v-model="stage" class="ctl-select">
+      <label v-if="record">对比模型
+        <select v-model="selection.stage" class="ctl-select">
           <option v-for="id in snapshot.stages" :key="id" :value="id">{{ snapshot.labels[id] }}</option>
         </select>
       </label>
-      <span>训练截至 {{ record.train_through }} 年 · {{ record.cells }} 个格点 · {{ record.n.toLocaleString() }} 个有效日格点</span>
     </div>
+    <p v-if="loading" role="status">正在加载回测数据…</p>
+    <p v-if="error" role="alert">回测读取失败（{{ error }}）<button type="button" class="mini-btn" @click="load">重试</button></p>
+    <p v-if="record">{{ simvp ? '残差校准训练' : '训练' }}截至 {{ record.train_through }} 年 · {{ record.cells }} 个格点 · {{ record.n.toLocaleString() }} 组共同有效样本</p>
     <h3 v-if="record">区域日平均漂移速率</h3>
     <p v-if="record">每天在共同有效格点上分别平均实测和预测的速率大小。</p>
     <div ref="chartEl" class="factor-chart" :class="{ 'factor-chart-loading': !record }"
       role="img" aria-label="区域日平均漂移速率，比较同一批有效格点的 NSIDC 实测和模型预测" />
     <template v-if="record">
-      <FactorTrajectoryPanel :year="year" :stage="scoringStage" :model-label="snapshot.labels[scoringStage]" />
+      <FactorTrajectoryPanel :key="dataset" :dataset="dataset" :year="year" :stage="scoringStage"
+        :model-label="snapshot.labels[scoringStage]" :all-models="simvp ? snapshot.labels : null"
+        @select-stage="selection.stage = $event" />
       <h3 class="factor-regional-heading">区域逐格矢量误差</h3>
       <div class="factor-table-wrap">
         <table class="factor-table">
           <thead>
             <tr><th scope="col">模型</th><th scope="col">{{ year }} 矢量 RMSE</th><th scope="col">{{ year }} 矢量 MAE</th>
-              <th scope="col">{{ snapshot.first_scored_year }}–{{ snapshot.last_scored_year }} RMSE</th></tr>
+              <th scope="col">{{ snapshot.first_scored_year }}–{{ snapshot.last_scored_year }} RMSE</th>
+              <th v-if="simvp" scope="col">{{ snapshot.first_scored_year }}–{{ snapshot.last_scored_year }} MAE</th></tr>
           </thead>
           <tbody>
             <tr v-for="id in snapshot.stages" :key="id" :class="{ active: id === stage }">
               <th scope="row">{{ snapshot.labels[id] }}<small v-if="id === 'rolling'">（{{ snapshot.labels[record.rolling_stage] }}）</small></th>
-              <td>{{ record.scores[id].rmse.toFixed(3) }}</td><td>{{ record.scores[id].mae.toFixed(3) }}</td>
+              <td>{{ record.scores[id].rmse.toFixed(scoreDigits) }}</td><td>{{ record.scores[id].mae.toFixed(scoreDigits) }}</td>
               <td>{{ snapshot.pooled_rmse[id].toFixed(4) }}</td>
+              <td v-if="simvp">{{ snapshot.pooled_mae[id].toFixed(4) }}</td>
             </tr>
           </tbody>
         </table>
@@ -124,8 +151,9 @@ useEChart(chartEl, chartOption)
         <strong>预测贡献</strong>
         <span v-for="(value, id) in shares" :key="id">{{ groupNames[id] }} {{ value.toFixed(1) }}%</span>
       </p>
-      <p>误差单位为 cm/s，数值越小越好。预测贡献按各组对拟合矢量的均方根幅度归一化，受变量相关性影响。</p>
-      <p>回测使用 NOAA 10 米风及 GLORYS 表层流、逐日冰浓度。图中缺口为无共同有效样本的日期。</p>
+      <p>误差单位为 cm/s，数值越小越好。图中缺口为无共同有效样本的日期。</p>
+      <p v-if="simvp">五阶段使用相同日格点，由 Antigravity 独立复核。原版主干权重固定，依次校准历史残差并加入 NOAA 10 米风、DUACS 海表地转流速和 GLORYS 逐日冰浓度。</p>
+      <p v-else>回测使用 NOAA 10 米风及 GLORYS 表层总流、逐日冰浓度。预测贡献按各组对拟合矢量的均方根幅度归一化，受变量相关性影响。</p>
     </template>
   </dialog>
 </template>
