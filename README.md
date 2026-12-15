@@ -32,7 +32,7 @@ GitHub Pages 构建设置 `VITE_GITHUB_PAGES=1`，使用 `scripts/export_pages.p
 | 双源网络加入 SAR | 8.3636 | 10.0271 |
 | SimVP 与双源 ConvLSTM 组合 | **8.3092** | **9.9784** |
 
-组合模型四年均优于原版 SimVP，但同一网络接入 SAR 后的总体误差略升。页面同时保留遮蔽对照。近期预报继续以 SimVP 为默认选项。近期试验以 OSI SAF 为输入，缺少同期 SAR，历史回测没有检验近期预报精度。
+组合模型四年均优于原版 SimVP，但同一网络接入 SAR 后的总体误差略升。页面同时保留遮蔽对照。近期预报保持原有的 Random Forest 默认选项，SimVP 是历史回测基线。近期试验以 OSI SAF 为输入，缺少同期 SAR，历史回测没有检验近期预报精度。
 
 ## 多因子逐年回测
 
