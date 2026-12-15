@@ -100,9 +100,10 @@ const retryBacktest = () => actions.loadBacktest()
       <button class="mini-btn" @click="actions.retryConnection">重新连接</button>
     </div>
 
-    <div v-if="pagesMode" class="global-alert info">
+    <div v-if="pagesMode" class="global-alert info public-actions">
       <span class="ga-text">公开预报 · 基于 OSI SAF 观测和已训练模型发布。页面显示观测结束时间及预报有效期。</span>
-      <button type="button" class="mini-btn" @click="factorBacktest.open()">多因子逐年回测</button>
+      <button type="button" class="mini-btn" @click="factorBacktest.open('convlstm')">ConvLSTM 回测</button>
+      <button type="button" class="mini-btn" @click="factorBacktest.open('factor')">多因子逐年回测</button>
       <a class="mini-btn" href="https://github.com/JacksonAlexXander/weddell-seaice-dashboard/releases/latest"
         target="_blank" rel="noopener noreferrer">下载完整版与历史回测</a>
     </div>
@@ -244,3 +245,11 @@ const retryBacktest = () => actions.loadBacktest()
     <AppFooter :data-time="activeDataTime" :recent="state.mode === 'recent'" :generated-at="pagesMode && state.recentBatch?.published_at ? new Date(state.recentBatch.published_at) : generatedAt" />
   </div>
 </template>
+
+<style scoped>
+@media (max-width: 640px) {
+  .public-actions { flex-wrap: wrap; gap: 6px; margin-inline: 8px; padding-inline: 6px; }
+  .public-actions .ga-text { flex-basis: 100%; }
+  .public-actions .mini-btn { flex-grow: 1; text-align: center; min-height: 32px; align-content: center; }
+}
+</style>

@@ -98,6 +98,14 @@ def main():
         print(f"Running {model} with {recent['latest_at']}", flush=True)
         u, v = service._forecast(batch, model)
         fields["forecasts"][model] = [vector_grid(day_u, day_v, mask) for day_u, day_v in zip(u, v)]
+    if (Path(__file__).parent / "convlstm/weights/calibration.json").is_file():
+        # Keep the established forecast service available if this optional
+        # experimental model cannot be loaded by a particular installation.
+        try:
+            from convlstm.recent import add_recent
+            add_recent(batch, fields, recent, vector_grid)
+        except Exception as error:
+            print(f"ConvLSTM unavailable for this batch: {error}", file=sys.stderr)
     args.out.mkdir(parents=True, exist_ok=True)
     write_json(args.out / key, fields)
     if args.after is None:

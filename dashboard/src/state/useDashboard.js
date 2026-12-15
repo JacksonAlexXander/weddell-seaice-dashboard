@@ -88,7 +88,17 @@ export function useDashboard() {
 
   const modelsList = computed(() => {
     const models = state.models?.models || []
-    return state.mode === 'recent' ? models.filter(m => RECENT_MODELS.has(m.id)) : models
+    if (state.mode !== 'recent') return models
+    const list = models.filter(m => RECENT_MODELS.has(m.id))
+    if (pagesMode && state.recentBatch?.convlstm?.version === 1) {
+      list.splice(1, 0, { id: 'convlstm', name: 'ConvLSTM（试验）', category: 'deep',
+        available: true, color: '#4ade80', short: 'ConvLSTM' })
+      if (Number.isFinite(state.recentBatch.convlstm.blend_weight)) {
+        list.splice(1, 0, { id: 'convlstm_blend', name: 'SimVP + ConvLSTM（试验）',
+          category: 'ensemble', available: true, color: '#7dd3fc', short: '组合预报' })
+      }
+    }
+    return list
   })
   const activeDataTime = computed(() => state.mode === 'archive' ? dataTime.value : {
     ...state.recentBatch, built_at: state.recentBatch?.published_at || state.recentBatch?.downloaded_at,
@@ -314,6 +324,10 @@ export function useDashboard() {
         return
       }
       state.recentBatch = latest
+      if (state.selection.model?.startsWith('convlstm') && !availableModels.value.some(m => m.id === state.selection.model)) {
+        state.selection.model = 'simvp'
+        state.recentNotice = '本批次无 ConvLSTM 结果，已切回 SimVP'
+      }
       if (state.mode !== 'recent') return
       if (pagesMode) state.selection.date = latest.latest_date
       else applyRecentBatch()
@@ -325,7 +339,7 @@ export function useDashboard() {
         const { row, col } = state.selection
         if (!Number.isFinite(state.observedField.speed?.[row]?.[col])) applyRecentBatch()
         await runPredict(true)
-        if (!silent) state.recentNotice = '已载入新预报批次'
+        if (!silent && !state.recentNotice) state.recentNotice = '已载入新预报批次'
       }
     } catch (err) {
       if (!silent) state.recentError = describeError(err)

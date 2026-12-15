@@ -149,12 +149,21 @@ async function predict({ fields, recent }, payload) {
   const speed = Math.hypot(u, v)
   const obsSpeed = Math.hypot(ou, ov)
   const metadata = await cached('models.json')
-  const selected = metadata.models.find(item => item.id === model)
+  const selected = model === 'convlstm'
+    ? { id: model, name: 'ConvLSTM（试验）', category: 'deep' }
+    : model === 'convlstm_blend'
+      ? { id: model, name: 'SimVP + ConvLSTM（试验）', category: 'ensemble' }
+      : metadata.models.find(item => item.id === model)
   const stillValid = Date.parse(validAt) > Date.now()
   const warnings = [{
     code: 'recent_product_shift', level: 'info',
     message: 'OSI SAF 的 62.5 km、48h 平均漂移已转换到训练网格。历史 NSIDC 测试指标不适用于此数据源。',
   }]
+  if (model.startsWith('convlstm')) warnings.unshift({
+    code: 'convlstm_transfer', level: 'info',
+    message: (model === 'convlstm_blend' ? '逐日矢量组合，ConvLSTM 权重 ' + (recent.convlstm.blend_weight * 100).toFixed(1) + '%。' : '') +
+      'ConvLSTM 使用 OSI SAF 最近 6 帧，缺少同期 SAR。首日直接预测，后两日递推。仅在 NSIDC 上评估过历史精度。',
+  })
   if (days > 1) warnings.push({
     code: 'multi_day_experimental', level: 'warning',
     message: '多日预报为试验性结果，误差可能随时效增加。',
@@ -229,7 +238,7 @@ export async function handlePages(path, body) {
   const source = await published()
   const model = body?.model || params.get('model')
   const days = Number(body?.lead_days ?? params.get('lead_days') ?? 1)
-  if ((model && !source.fields.forecasts[model]) || ![1, 2, 3].includes(days)) {
+  if ((model && !source.fields.forecasts[model]?.[days - 1]) || ![1, 2, 3].includes(days)) {
     throw new ApiError('此模型或时效不在已发布批次中')
   }
   if (route === '/api/recent/field') return fieldPayload(source, model, days)

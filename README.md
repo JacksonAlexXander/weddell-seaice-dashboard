@@ -6,7 +6,7 @@
 
 [直接打开 GitHub Pages](https://jacksonalexxander.github.io/weddell-seaice-dashboard/)
 
-在线版显示已训练的 SimVP、Ridge 和 Random Forest 生成的 24、48、72 小时漂移场和轨迹，可下载像元预报 JSON。起报时间以 OSI SAF 观测结束时刻为准。历史回测面板提供 2025 年上半年固定像元的观测与预测对比。自选归档日期与像元的回测、FastAPI 推理接口可通过完整运行包使用。
+在线版显示已训练的 SimVP、Ridge、Random Forest 和试验性 ConvLSTM、SimVP + ConvLSTM 生成的 24、48、72 小时漂移场和轨迹，可下载像元预报 JSON。起报时间以 OSI SAF 观测结束时刻为准。历史回测面板提供 2025 年上半年固定像元的观测与预测对比。自选归档日期与像元的回测、FastAPI 推理接口可通过完整运行包使用。
 
 漂移场地图可切换 **48 年平均密集度**、**漂移速度**和**卫星底图**。白色箭头表示当前所选观测或预测场，金色线段表示选中像元的预测轨迹。地图从 75°W 至 20°E，60°S 至 83°S，采用以 30°W 为中央经线的南极等面积投影。运动图层沿用 NSIDC-0116 的 25 km 网格。
 
@@ -17,6 +17,22 @@
 GitHub Pages 构建设置 `VITE_GITHUB_PAGES=1`，使用 `scripts/export_pages.py` 生成预报数据。带 `--refresh` 时从 OSI SAF 读取近期观测，带 `--snapshot` 时读取经验证的本地观测批次。
 
 在线版打开时及打开后每 5 分钟检查最新发布批次，也可在页面点击「检查新批次」。预报有效期从观测结束时刻计。独立运行 `scripts/publish_pages_forecast.py` 可以使用已授权 GitHub CLI 将更新的 OSI SAF 观测推理结果发布到 `gh-pages`；相同观测时间的批次会跳过。运行依赖为 `requirements.txt` 和 `certifi`，完整参数见 `--help`。
+
+## ConvLSTM 回测与近期试验
+
+[在线版](https://jacksonalexxander.github.io/weddell-seaice-dashboard/) 顶部的「ConvLSTM 回测」提供 2022–2025 年共同样本对比，可选择日期与格点，查看前 6 日邻域 SAR 覆盖、24 小时轨迹、按年和全期的矢量误差，并下载 CSV。[训练、评分及复现说明](docs/ConvLSTM回测.md)
+
+在原版 SimVP 的 73,869 个共同有效日格点上，以 NSIDC-0116 为参考，单位为 cm/s。
+
+| 24 小时历史预测 | 矢量 MAE | 矢量 RMSE |
+|---|---:|---:|
+| 原版 SimVP | 8.6519 | 10.4059 |
+| ConvLSTM 单源 | 8.3329 | 10.0079 |
+| 双源网络遮蔽 SAR | 8.3479 | 10.0155 |
+| 双源网络加入 SAR | 8.3636 | 10.0271 |
+| SimVP 与双源 ConvLSTM 组合 | **8.3092** | **9.9784** |
+
+组合模型四年均优于原版 SimVP，但同一网络接入 SAR 后的总体误差略升。页面同时保留遮蔽对照。近期预报继续以 SimVP 为默认选项。近期试验以 OSI SAF 为输入，缺少同期 SAR，历史回测没有检验近期预报精度。
 
 ## 多因子逐年回测
 

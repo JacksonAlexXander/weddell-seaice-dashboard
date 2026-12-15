@@ -1,4 +1,5 @@
 <script setup>
+import { saveIceCsv } from '../utils/iceCsv.js'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { C } from '../charts/theme.js'
 import DriftTrackChart from './DriftTrackChart.vue'
@@ -8,6 +9,7 @@ const props = defineProps({
   year: { type: Number, required: true },
   stage: { type: String, required: true },
   modelLabel: { type: String, required: true },
+  observationLabel: { type: String, default: 'NSIDC 实测' },
   allModels: { type: Object, default: null },
 })
 const emit = defineEmits(['select-stage'])
@@ -19,11 +21,23 @@ const date = ref('')
 const loading = ref(false)
 const error = ref('')
 const reload = ref(0)
-const overlay = ref(false)
+const convlstm = computed(() => props.dataset === 'convlstm')
+const overlay = ref(convlstm.value)
 
 const cellKey = ({ row, col }) => `${row}/${col}`
 const cell = computed(() => cells.value.find((entry) => cellKey(entry) === selectedCell.value))
 const score = computed(() => cell.value?.scores[props.stage])
+const sarWindow = computed(() => {
+  const index = cell.value?.dates.indexOf(date.value)
+  const mask = cell.value?.sar_windows?.[index]
+  if (!convlstm.value || !Number.isInteger(mask)) return []
+  return [6, 5, 4, 3, 2, 1].map(lag => ({
+    date: new Date(Date.parse(date.value) - lag * 86400000).toISOString().slice(0, 10),
+    present: Boolean(mask & (1 << (lag - 1))),
+  }))
+})
+const previousDay = computed(() => cell.value?.dates.findLast((day) => day < date.value))
+const nextDay = computed(() => cell.value?.dates.find((day) => day > date.value))
 
 watch([() => props.dataset, () => props.year, reload], async ([dataset, year], previous, onCleanup) => {
   const controller = new AbortController()
@@ -52,6 +66,25 @@ watch([() => props.dataset, () => props.year, reload], async ([dataset, year], p
   }
 }, { immediate: true })
 
+function saveCell() {
+  const point = cell.value
+  const rows = [['日期', '行', '列', '纬度', '经度', '邻域SAR(前6日至前1日)', '模型', 'EASE_u(cm/s)', 'EASE_v(cm/s)', '矢量误差(cm/s)']]
+  const names = { observed: 'NSIDC', ...props.allModels }
+  point.dates.forEach((day, index) => {
+    const flag = point.sar_windows[index]
+    const history = [5, 4, 3, 2, 1, 0].map(k => flag & (1 << k) ? '有' : '缺').join('')
+    const offset = 2 * index
+    for (const [key, name] of Object.entries(names)) {
+      const u = point.vectors[key][offset]
+      const v = point.vectors[key][offset + 1]
+      const obs = point.vectors.observed
+      const err = key === 'observed' ? '' : Math.hypot(u - obs[offset], v - obs[offset + 1]).toFixed(4)
+      rows.push([day, point.row, point.col, point.lat, point.lon, history, name, u, v, err])
+    }
+  })
+  saveIceCsv('Weddell_' + props.year + '_r' + point.row + '_c' + point.col + '.csv', rows)
+}
+
 function gridLabel({ row, col, lat, lon }) {
   const latitude = `${Math.abs(lat).toFixed(2)}°${lat < 0 ? 'S' : 'N'}`
   const longitude = `${Math.abs(lon).toFixed(2)}°${lon < 0 ? 'W' : 'E'}`
@@ -74,7 +107,7 @@ const trajectory = computed(() => {
     selected: id === props.stage, visible: overlay.value || id === props.stage,
   }))
   tracks.unshift({
-    id: 'observed', name: 'NSIDC 实测', endpoint: observed, color: C.sky,
+    id: 'observed', name: props.observationLabel, endpoint: observed, color: C.sky,
     symbol: 'circle', visible: true, selected: true,
   })
   return {
@@ -87,7 +120,7 @@ const trajectory = computed(() => {
 <template>
   <section class="factor-track" aria-labelledby="factor-track-heading">
     <h3 id="factor-track-heading">格点 24 小时漂移轨迹</h3>
-    <p>两条轨迹从同一格点出发，按日均漂移矢量线性积分。轴向为南极 EASE 网格的 X、Y 方向。</p>
+    <p>轨迹从同一格点出发，按日均漂移矢量线性积分。轴向为南极 EASE 网格的 X、Y 方向。</p>
     <p v-if="loading" role="status">正在读取 {{ year }} 年逐格回测数据…</p>
     <p v-else-if="error" role="alert">轨迹读取失败（{{ error }}） <button class="mini-btn" type="button" @click="reload++">重试</button></p>
     <template v-else-if="cell">
@@ -100,7 +133,20 @@ const trajectory = computed(() => {
         <label>对比日期
           <input v-model="date" class="ctl-select" type="date" :min="`${year}-01-01`" :max="`${year}-12-31`">
         </label>
-        <label v-if="allModels"><input v-model="overlay" type="checkbox">叠加全部阶段</label>
+        <div v-if="convlstm" class="day-nav">
+          <button type="button" class="mini-btn" :disabled="!previousDay" @click="date = previousDay">上一有效日</button>
+          <button type="button" class="mini-btn" :disabled="!nextDay" @click="date = nextDay">下一有效日</button>
+        </div>
+        <button v-if="convlstm" class="mini-btn" type="button" @click="saveCell">下载格点全年 CSV</button>
+        <label v-if="allModels"><input v-model="overlay" type="checkbox">叠加全部{{ convlstm ? '模型' : '阶段' }}</label>
+      </div>
+      <div v-if="sarWindow.length" class="sar-window">
+        <span>预测前 6 日 · 邻域 SAR</span>
+        <span v-for="day in sarWindow" :key="day.date" :class="{ present: day.present }"
+          :title="day.date + (day.present ? ' 邻域有记录' : ' 邻域缺测')">
+          {{ day.date.slice(5) }} {{ day.present ? '有' : '缺' }}
+        </span>
+        <small>按所选格点周围 5 × 5 网格统计</small>
       </div>
       <div class="track-details">
         <div v-if="trajectory" class="track-figure">
@@ -116,10 +162,10 @@ const trajectory = computed(() => {
         </p>
         <div class="track-summary">
           <h4>{{ year }} 年所选格点矢量误差</h4>
-          <p v-if="allModels">各阶段共用 {{ cell.dates.length }} 个有效日 · 单位 cm/s</p>
+          <p v-if="allModels">各{{ convlstm ? '模型' : '阶段' }}共用 {{ cell.dates.length }} 个有效日 · 单位 cm/s</p>
           <p v-else>{{ modelLabel }} · {{ cell.dates.length }} 个有效日</p>
           <table v-if="allModels" class="track-endpoints track-models">
-            <thead><tr><th scope="col">阶段</th><th scope="col">MAE</th><th scope="col">RMSE</th></tr></thead>
+            <thead><tr><th scope="col">{{ convlstm ? '模型' : '阶段' }}</th><th scope="col">MAE</th><th scope="col">RMSE</th></tr></thead>
             <tbody>
               <tr v-for="(label, id) in allModels" :key="id" :class="{ active: id === stage }">
                 <th scope="row"><button type="button" :aria-pressed="id === stage" @click="emit('select-stage', id)">{{ label }}</button></th>
@@ -137,7 +183,7 @@ const trajectory = computed(() => {
             <table class="track-endpoints">
               <thead><tr><th scope="col">轨迹</th><th scope="col">X（km）</th><th scope="col">Y（km）</th></tr></thead>
               <tbody>
-                <tr><th scope="row">NSIDC 实测</th><td v-for="(value, i) in trajectory.observed" :key="i">{{ value.toFixed(2) }}</td></tr>
+                <tr><th scope="row">{{ observationLabel }}</th><td v-for="(value, i) in trajectory.observed" :key="i">{{ value.toFixed(2) }}</td></tr>
                 <tr><th scope="row">{{ allModels ? modelLabel : '模型预测' }}</th><td v-for="(value, i) in trajectory.predicted" :key="i">{{ value.toFixed(2) }}</td></tr>
               </tbody>
             </table>
@@ -150,12 +196,24 @@ const trajectory = computed(() => {
 </template>
 
 <style scoped>
+.sar-window {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 5px;
+  font-size: 12px; margin: 7px 0 12px; color: #aac1d5;
+}
+.sar-window span:not(:first-child) {
+  padding: 3px 6px; background: #182839; border-radius: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.sar-window span.present { background: #123b40; color: #7df7dd; }
+.sar-window small { font-size: 11px; }
+
 .factor-track { border-top: 1px solid #254057; margin-top: 12px; padding-top: 12px; }
 .factor-track h3, .factor-track h4 { margin: 0 0 4px; font-size: 14px; }
 .factor-track p { margin: 6px 0; font-size: 12px; color: #aabdd1; }
 .track-controls, .track-controls label { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .track-controls { gap: 12px; margin: 12px 0 8px; }
 .track-controls input { color-scheme: dark; }
+.day-nav { display: flex; gap: 6px; }
 .track-details { display: grid; grid-template-columns: minmax(0, 320px) minmax(0, 1fr); gap: 16px; align-items: start; }
 .track-legend { display: flex; flex-wrap: wrap; gap: 14px; padding-top: 6px; font-size: 12px; }
 .track-legend span::before { content: ''; display: inline-block; width: 15px; margin-right: 5px; vertical-align: middle; border-top: 2px dashed var(--track-color); }
@@ -173,5 +231,11 @@ const trajectory = computed(() => {
 .track-models button { border: 0; background: none; padding: 2px 0; color: #9bdff6; cursor: pointer; text-align: left; font: inherit; }
 .track-models button:hover, .track-models button:focus-visible { text-decoration: underline; }
 .track-empty .mini-btn { margin-top: 6px; }
-@media (max-width: 660px) { .track-details { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 660px) {
+  .track-details { grid-template-columns: minmax(0, 1fr); }
+  .track-controls label:first-child { width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr); }
+  .track-controls .ctl-select { min-width: 0; height: 36px; }
+  .track-controls .mini-btn { min-height: 32px; }
+  .track-models button { padding: 6px 0; }
+}
 </style>

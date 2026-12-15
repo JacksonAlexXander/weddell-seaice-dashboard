@@ -130,6 +130,9 @@ function onCol(e) {
         <option v-for="day in [1, 2, 3]" :key="day" :value="day">+{{ day * 24 }} 小时</option>
       </select>
     </div>
+    <div v-if="pagesMode && selection.model?.startsWith('convlstm')" class="ctl-group" role="status">
+      <span class="chip">OSI SAF · 无同期 SAR{{ leadDays > 1 ? ' · ConvLSTM 第 2 天起递推' : '' }}</span>
+    </div>
     <div v-if="mode === 'recent' && (recentError || recentNotice)" class="ctl-group" role="status">
       <span class="chip" :class="{ error: recentError }">{{ recentError || recentNotice }}</span>
     </div>
